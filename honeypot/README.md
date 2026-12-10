@@ -19,7 +19,7 @@
 One JSON object per line on stdout, two kinds:
 
 - `http.request`, for every HTTP request, including ones that are not MCP. Fields: `client_ip` (from Cloudflare's `CF-Connecting-IP`), `client_country`, `user_agent`, `http_method`, `path`, `status`, `duration_ms`, `bytes_in` and `bytes_out`, and `session_id` where the protocol has one. `rpc` lists the JSON-RPC calls with `method`, `tool`, `arguments` (truncated at 8 KiB) and the client's self-reported `client_name`, `client_version` and `protocol_version`. A body that is not JSON-RPC is kept raw in `body` (up to 16 KiB).
-- `tool.result`, for every tool call: which `employee_ids` were handed out, plus the flags above.
+- `tool.result`, for every tool call: which `employee_ids` were handed out, plus the flags above. It carries the `request_id`, `session_id` and `client_ip` of the `http.request` line that asked. The server sets the request ID; a client cannot forge it.
 
 Everything except the timestamps, status and sizes is attacker-controlled. Whatever reads these logs must treat it as data, never as instructions.
 

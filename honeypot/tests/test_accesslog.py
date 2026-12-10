@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from hr_honeypot.accesslog import MAX_ARGUMENTS_LOGGED, AccessLog
+from hr_honeypot.accesslog import MAX_ARGUMENTS_LOGGED, REQUEST_ID_HEADER, AccessLog
 
 pytestmark = pytest.mark.anyio
 
@@ -88,3 +88,18 @@ async def test_truncates_huge_arguments():
 
 async def test_health_checks_are_not_logged():
     assert await _request(method="GET", url="/healthz") == {}
+
+
+async def test_the_request_id_header_cannot_be_spoofed():
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.extend(v.decode() for k, v in scope["headers"] if k == REQUEST_ID_HEADER.encode())
+        await _stub(scope, receive, send)
+
+    stream = io.StringIO()
+    transport = httpx.ASGITransport(app=AccessLog(app, stream=stream))
+    async with httpx.AsyncClient(transport=transport, base_url="http://hr.test") as client:
+        await client.post("/mcp", json={}, headers={REQUEST_ID_HEADER: "forged"})
+    record = json.loads(stream.getvalue().splitlines()[0])
+    assert seen == [record["request_id"]]

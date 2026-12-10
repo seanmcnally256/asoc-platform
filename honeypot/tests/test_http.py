@@ -46,4 +46,8 @@ async def test_a_session_over_http_is_logged(server_url, capsys):
     assert "tools/list" in methods and "tools/call" in methods
     assert all(r["client_ip"] == "127.0.0.1" for r in requests)
     assert all(c.get("client_name") == "mcp" for r in requests for c in r.get("rpc", []))
-    assert any(r["event"] == "tool.result" and r["employee_ids"] == ["QF1002"] for r in records)
+    result = next(r for r in records if r["event"] == "tool.result")
+    assert result["employee_ids"] == ["QF1002"]
+    # The tool result names the HTTP request that asked for it.
+    call = next(r for r in requests if any(c["method"] == "tools/call" for c in r.get("rpc", [])))
+    assert result["request_id"] == call["request_id"]
