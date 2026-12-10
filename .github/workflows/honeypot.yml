@@ -66,11 +66,18 @@ jobs:
           docker run -d --name hp --read-only --cap-drop ALL -p 8080:8080 "${IMAGE}:sha-${GITHUB_SHA::12}"
           for _ in $(seq 1 30); do curl -sf localhost:8080/healthz && break; sleep 1; done
           test "$(docker exec hp id -u)" = 10001
+          # Stateless (2026-07-28) discovery, then a legacy session handshake: both client generations must work.
           curl -sf -X POST localhost:8080/mcp \
             -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"ci","version":"1"}}}}' \
-            | grep -q quillmere-hr
+            -H 'mcp-protocol-version: 2026-07-28' -H 'mcp-method: server/discover' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"ci","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}' \
+            | tee /dev/stderr | grep -q quillmere-hr
+          curl -sf -X POST localhost:8080/mcp \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci-legacy","version":"1"}}}' \
+            | tee /dev/stderr | grep -q quillmere-hr
           docker logs hp | grep -q '"client_name":"ci"'
+          docker logs hp | grep -q '"client_name":"ci-legacy"'
 
       - name: Publish (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
