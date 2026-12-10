@@ -1,0 +1,58 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only until the first image build; publishing gets its own job and permission.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Tool versions in one place; Renovate bumps them via the annotations.
+  # renovate: datasource=docker depName=ghcr.io/gitleaks/gitleaks
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
+  # renovate: datasource=docker depName=rhysd/actionlint
+  ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12
+  # renovate: datasource=pypi depName=yamllint
+  YAMLLINT_VERSION: 1.38.0
+
+jobs:
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan full git history
+        run: >
+          docker run --rm --user "$(id -u):$(id -g)"
+          -v "$PWD:/repo" -w /repo "$GITLEAKS_IMAGE"
+          git --config /repo/.gitleaks.toml --redact --verbose --no-banner /repo
+
+      - name: Self-test (scanner catches planted fakes)
+        run: .github/scripts/gitleaks-selftest.sh
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT_IMAGE" -color
+
+      - name: yamllint
+        run: pipx run "yamllint==${YAMLLINT_VERSION}" .
+
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck
