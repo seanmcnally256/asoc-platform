@@ -1,0 +1,28 @@
+# Secret scanning for a public repo: gitleaks' default rules, plus two rules
+# that catch real AWS account IDs (not secrets, but not for publishing).
+# Example IDs used in docs and placeholders are allowlisted.
+
+title = "asoc-platform"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aws-account-id-in-arn"
+description = "AWS account ID inside an ARN"
+regex = '''arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12}):'''
+secretGroup = 1
+keywords = ["arn:aws"]
+
+[rules.allowlist]
+regexes = ['''^(000000000000|111111111111|123456789012)$''']
+
+[[rules]]
+id = "aws-account-id-labelled"
+description = "AWS account ID next to an account-ID label"
+regex = '''(?i)(?:account[_ -]?id|owner[_ -]?id|aws[_ -]?account)["']?\s*[:=]\s*["']?(\d{12})\b'''
+secretGroup = 1
+keywords = ["account", "owner"]
+
+[rules.allowlist]
+regexes = ['''^(000000000000|111111111111|123456789012)$''']

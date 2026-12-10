@@ -1,0 +1,37 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "docker:pinDigests"
+  ],
+  "dependencyDashboard": true,
+  "labels": [
+    "dependencies"
+  ],
+  "pre-commit": {
+    "enabled": true
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Versions annotated with a `# renovate:` comment in workflows",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\n\\s+[A-Z_]+: (?:\\S+:)?(?<currentValue>[^\\s@]+)"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Keep the pre-commit hook and the CI image of gitleaks on the same version",
+      "matchPackageNames": [
+        "gitleaks/gitleaks",
+        "ghcr.io/gitleaks/gitleaks"
+      ],
+      "groupName": "gitleaks"
+    }
+  ]
+}
