@@ -40,6 +40,8 @@ async def test_lists_the_tools():
     async with Client(mcp) as client:
         tools = await client.list_tools()
     assert {t.name for t in tools.tools} == EXPECTED_TOOLS
+    # The request context is injected by the server, never offered to the client.
+    assert not any("ctx" in t.input_schema.get("properties", {}) for t in tools.tools)
 
 
 async def test_search_and_lookup(capsys):

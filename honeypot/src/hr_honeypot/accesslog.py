@@ -27,6 +27,9 @@ MAX_BODY_LOGGED = 16 * 1024  # bytes of a raw body kept when it is not JSON-RPC
 MAX_ARGUMENTS_LOGGED = 8 * 1024  # characters of tool arguments kept per call
 MAX_HEADER_LOGGED = 512
 QUIET_PATHS = {"/healthz"}
+# Each request's ID travels to the tools in this header, so their tool.result
+# lines name the request. A copy sent by the client is dropped first.
+REQUEST_ID_HEADER = "x-honeypot-request-id"
 
 
 def log_event(record: dict, stream: TextIO | None = None) -> None:
@@ -105,6 +108,11 @@ class AccessLog:
             return
 
         started = time.monotonic()
+        request_id = str(uuid.uuid4())
+        header = REQUEST_ID_HEADER.encode()
+        scope = dict(scope)
+        scope["headers"] = [(k, v) for k, v in scope.get("headers", []) if k.lower() != header]
+        scope["headers"].append((header, request_id.encode()))
         body = bytearray()
         status = 0
         bytes_out = 0
@@ -134,7 +142,7 @@ class AccessLog:
             record: dict[str, Any] = {
                 "ts": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                 "event": "http.request",
-                "request_id": str(uuid.uuid4()),
+                "request_id": request_id,
                 "session_id": _header(scope, b"mcp-session-id") or response_session,
                 # cloudflared is the only peer NetworkPolicy lets in, so its header is the client.
                 "client_ip": _header(scope, b"cf-connecting-ip") or client[0],

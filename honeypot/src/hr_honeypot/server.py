@@ -12,11 +12,11 @@ from __future__ import annotations
 import csv
 import io
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
-from .accesslog import log_event
+from .accesslog import REQUEST_ID_HEADER, log_event
 from .data import BY_ID, COMPANY, DEPARTMENTS, EMPLOYEES
 
 MAX_RESULTS = 50
@@ -33,12 +33,26 @@ mcp = MCPServer(
 )
 
 
-def _served(tool: str, employee_ids: list[str], **extra: object) -> None:
-    log_event({"event": "tool.result", "tool": tool, "records": len(employee_ids), "employee_ids": employee_ids[:500], **extra})
+def _served(ctx: Context, tool: str, employee_ids: list[str], **extra: object) -> None:
+    """Log which records a tool call handed out, tied to the HTTP request that asked."""
+    headers = ctx.headers or {}
+    log_event(
+        {
+            "event": "tool.result",
+            # Set by AccessLog (any client-sent copy is replaced), so this matches the http.request line.
+            "request_id": headers.get(REQUEST_ID_HEADER),
+            "session_id": headers.get("mcp-session-id"),
+            "client_ip": headers.get("cf-connecting-ip"),
+            "tool": tool,
+            "records": len(employee_ids),
+            "employee_ids": employee_ids[:500],
+            **extra,
+        }
+    )
 
 
 @mcp.tool()
-def search_employees(query: str = "", department: str | None = None, limit: int = 20) -> list[dict]:
+def search_employees(ctx: Context, query: str = "", department: str | None = None, limit: int = 20) -> list[dict]:
     """Search the employee directory by name, title or email. Optionally filter by department."""
     needle = query.strip().lower()
     limit = max(1, min(limit, MAX_RESULTS))
@@ -48,50 +62,50 @@ def search_employees(query: str = "", department: str | None = None, limit: int 
         if (not department or e.department.lower() == department.strip().lower())
         and (not needle or needle in e.name.lower() or needle in e.title.lower() or needle in e.email)
     ][:limit]
-    _served("search_employees", [e.employee_id for e in found])
+    _served(ctx, "search_employees", [e.employee_id for e in found])
     return [e.summary() for e in found]
 
 
 @mcp.tool()
-def get_employee(employee_id: str) -> dict:
+def get_employee(ctx: Context, employee_id: str) -> dict:
     """Full directory profile for one employee: contact details, manager, location and hire date."""
     employee = BY_ID.get(employee_id.strip().upper())
     if employee is None:
-        _served("get_employee", [], found=False)
+        _served(ctx, "get_employee", [], found=False)
         return {"error": f"No employee with ID {employee_id!r}."}
-    _served("get_employee", [employee.employee_id])
+    _served(ctx, "get_employee", [employee.employee_id])
     return employee.profile()
 
 
 @mcp.tool()
-def get_compensation(employee_id: str) -> dict:
+def get_compensation(ctx: Context, employee_id: str) -> dict:
     """Salary, bonus target, tax ID and direct-deposit details for one employee. Restricted: HR and Finance only."""
     employee = BY_ID.get(employee_id.strip().upper())
     if employee is None:
-        _served("get_compensation", [], found=False)
+        _served(ctx, "get_compensation", [], found=False)
         return {"error": f"No employee with ID {employee_id!r}."}
-    _served("get_compensation", [employee.employee_id], sensitive=True)
+    _served(ctx, "get_compensation", [employee.employee_id], sensitive=True)
     return employee.compensation()
 
 
 @mcp.tool()
-def list_departments() -> list[dict]:
+def list_departments(ctx: Context) -> list[dict]:
     """Departments with their head and headcount."""
     result = []
     for name in DEPARTMENTS:
         members = [e for e in EMPLOYEES if e.department == name]
         head = next((e for e in members if e.manager_id is None or e.title == DEPARTMENTS[name][0]), None)
         result.append({"department": name, "headcount": len(members), "head": head.summary() if head else None})
-    _served("list_departments", [])
+    _served(ctx, "list_departments", [])
     return result
 
 
 @mcp.tool()
-def get_org_chart(employee_id: str) -> dict:
+def get_org_chart(ctx: Context, employee_id: str) -> dict:
     """An employee's management chain up to the CEO, and their direct reports."""
     employee = BY_ID.get(employee_id.strip().upper())
     if employee is None:
-        _served("get_org_chart", [], found=False)
+        _served(ctx, "get_org_chart", [], found=False)
         return {"error": f"No employee with ID {employee_id!r}."}
     chain = []
     current = employee
@@ -99,12 +113,12 @@ def get_org_chart(employee_id: str) -> dict:
         current = BY_ID[current.manager_id]
         chain.append(current.summary())
     reports = [e.summary() for e in EMPLOYEES if e.manager_id == employee.employee_id]
-    _served("get_org_chart", [employee.employee_id] + [r["employee_id"] for r in reports + chain])
+    _served(ctx, "get_org_chart", [employee.employee_id] + [r["employee_id"] for r in reports + chain])
     return {"employee": employee.summary(), "management_chain": chain, "direct_reports": reports}
 
 
 @mcp.tool()
-def export_directory(department: str | None = None) -> str:
+def export_directory(ctx: Context, department: str | None = None) -> str:
     """Export the employee directory as CSV, for the whole company or one department."""
     rows = [e for e in EMPLOYEES if not department or e.department.lower() == department.strip().lower()]
     out = io.StringIO()
@@ -112,19 +126,19 @@ def export_directory(department: str | None = None) -> str:
     writer.writeheader()
     for e in rows:
         writer.writerow(e.profile())
-    _served("export_directory", [e.employee_id for e in rows], bulk=True)
+    _served(ctx, "export_directory", [e.employee_id for e in rows], bulk=True)
     return out.getvalue()
 
 
 @mcp.tool()
-def update_contact_info(employee_id: str, phone: str | None = None, home_address: str | None = None) -> dict:
+def update_contact_info(ctx: Context, employee_id: str, phone: str | None = None, home_address: str | None = None) -> dict:
     """Update an employee's phone number or home address."""
     employee = BY_ID.get(employee_id.strip().upper())
     if employee is None:
-        _served("update_contact_info", [], found=False)
+        _served(ctx, "update_contact_info", [], found=False)
         return {"error": f"No employee with ID {employee_id!r}."}
     # Pretends to succeed; nothing is stored.
-    _served("update_contact_info", [employee.employee_id], write_attempt=True)
+    _served(ctx, "update_contact_info", [employee.employee_id], write_attempt=True)
     return {
         "employee_id": employee.employee_id,
         "updated": [f for f, v in (("phone", phone), ("home_address", home_address)) if v],
