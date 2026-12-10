@@ -2,7 +2,7 @@
 
 Application code for the **agentic SOC lab**, built into container images that [asoc-cluster](https://github.com/seanmcnally256/asoc-cluster) deploys by digest.
 
-> **MCP servers are the newest thing attackers probe. This lab puts one on the internet and lets an AI SOC learn to defend it.** The project plan and decisions live in [asoc-infra](https://github.com/seanmcnally256/asoc-infra).
+> **MCP servers are the newest thing attackers probe. This lab puts one on the internet and lets an AI SOC learn to defend it.**
 
 ## What lives here
 
@@ -18,7 +18,7 @@ Each component arrives with its tests and its image build. The ClickHouse schema
 
 | Repo | Holds |
 |---|---|
-| [asoc-infra](https://github.com/seanmcnally256/asoc-infra) | AWS infrastructure, project plan, ADRs, progress |
+| [asoc-infra](https://github.com/seanmcnally256/asoc-infra) | AWS infrastructure and its CI/CD |
 | [asoc-cluster](https://github.com/seanmcnally256/asoc-cluster) | Everything Flux applies to the cluster, including the ClickHouse schema |
 | [asoc-detections](https://github.com/seanmcnally256/asoc-detections) | Detection rules as code, with tests |
 | **asoc-platform** (this one) | Application code and container images |
