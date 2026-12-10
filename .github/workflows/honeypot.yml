@@ -1,0 +1,90 @@
+name: honeypot
+
+on:
+  pull_request:
+    paths: ["honeypot/**", ".github/workflows/honeypot.yml"]
+  push:
+    branches: [main]
+    paths: ["honeypot/**", ".github/workflows/honeypot.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: honeypot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # renovate: datasource=pypi depName=uv
+  UV_VERSION: 0.13.13
+  IMAGE: ghcr.io/${{ github.repository_owner }}/asoc-honeypot
+
+defaults:
+  run:
+    working-directory: honeypot
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        run: pipx install "uv==${UV_VERSION}"
+
+      - name: Lint
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Test
+        run: uv run pytest -q
+
+  image:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: >
+          docker build
+          --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+          --label "org.opencontainers.image.revision=${GITHUB_SHA}"
+          -t "${IMAGE}:sha-${GITHUB_SHA::12}" .
+
+      - name: Smoke test (the image serves MCP as a non-root user)
+        run: |
+          docker run -d --name hp --read-only --cap-drop ALL -p 8080:8080 "${IMAGE}:sha-${GITHUB_SHA::12}"
+          for _ in $(seq 1 30); do curl -sf localhost:8080/healthz && break; sleep 1; done
+          test "$(docker exec hp id -u)" = 10001
+          # Stateless (2026-07-28) discovery, then a legacy session handshake: both client generations must work.
+          curl -sf -X POST localhost:8080/mcp \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -H 'mcp-protocol-version: 2026-07-28' -H 'mcp-method: server/discover' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"ci","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}' \
+            | tee /dev/stderr | grep -q quillmere-hr
+          curl -sf -X POST localhost:8080/mcp \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci-legacy","version":"1"}}}' \
+            | tee /dev/stderr | grep -q quillmere-hr
+          docker logs hp | grep -q '"client_name":"ci"'
+          docker logs hp | grep -q '"client_name":"ci-legacy"'
+
+      - name: Publish (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "${IMAGE}:sha-${GITHUB_SHA::12}"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:sha-${GITHUB_SHA::12}")"
+          echo "Pushed \`${digest}\`" >> "$GITHUB_STEP_SUMMARY"
